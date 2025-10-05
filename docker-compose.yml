@@ -1,0 +1,108 @@
+version: "3.8"
+services:
+  # Banco do Airflow
+  airflow-db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: airflow
+      POSTGRES_PASSWORD: airflow
+      POSTGRES_DB: airflow
+    ports: ["5432:5432"]
+    volumes: ["airflow_db_data:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U airflow -d airflow"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  # Inicialização do Airflow
+  airflow-init:
+    image: apache/airflow:2.9.3
+    depends_on:
+      airflow-db:
+        condition: service_healthy
+    env_file: .env
+    environment:
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:airflow@airflow-db:5432/airflow
+      AIRFLOW__CORE__DEFAULT_TIMEZONE: America/Sao_Paulo
+      TZ: America/Sao_Paulo
+    entrypoint: /bin/bash
+    command: -c "airflow db init && airflow users create --username admin --firstname Admin --lastname User --role Admin --email admin@example.com --password admin || true"
+    volumes:
+      - ./airflow/dags:/opt/airflow/dags
+      - ./airflow/include:/opt/airflow/include
+      - ./data:/opt/airflow/data
+
+  # Interface Web do Airflow
+  airflow-webserver:
+    image: apache/airflow:2.9.3
+    depends_on:
+      airflow-init:
+        condition: service_completed_successfully
+    env_file: .env
+    environment:
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:airflow@airflow-db:5432/airflow
+      AIRFLOW__CORE__DEFAULT_TIMEZONE: America/Sao_Paulo
+      TZ: America/Sao_Paulo
+    command: webserver
+    ports: ["8080:8080"]
+    volumes:
+      - ./airflow/dags:/opt/airflow/dags
+      - ./airflow/include:/opt/airflow/include
+      - ./data:/opt/airflow/data
+
+  # Agendador do Airflow
+  airflow-scheduler:
+    image: apache/airflow:2.9.3
+    depends_on:
+      airflow-init:
+        condition: service_completed_successfully
+    env_file: .env
+    environment:
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:airflow@airflow-db:5432/airflow
+      AIRFLOW__CORE__DEFAULT_TIMEZONE: America/Sao_Paulo
+      TZ: America/Sao_Paulo
+    command: scheduler
+    volumes:
+      - ./airflow/dags:/opt/airflow/dags
+      - ./airflow/include:/opt/airflow/include
+      - ./data:/opt/airflow/data
+
+  # Banco fonte (dados do BanVic)
+  source-db:
+    image: postgres:16
+    env_file: .env
+    environment:
+      POSTGRES_USER: ${SOURCE_PG_USER:-data_engineer}
+      POSTGRES_PASSWORD: ${SOURCE_PG_PASSWORD:-v3rysecur&pas5w0rd}
+      POSTGRES_DB: ${SOURCE_PG_DB:-banvic}
+    ports: ["5433:5432"]
+    volumes: 
+      - "source_db_data:/var/lib/postgresql/data"
+      - "./sql/banvic.sql:/docker-entrypoint-initdb.d/banvic.sql"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${SOURCE_PG_USER:-data_engineer} -d ${SOURCE_PG_DB:-banvic}"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+
+  # Data Warehouse
+  dw-db:
+    image: postgres:16
+    env_file: .env
+    environment:
+      POSTGRES_USER: ${DW_PG_USER:-dw_user}
+      POSTGRES_PASSWORD: ${DW_PG_PASSWORD:-dw_password}
+      POSTGRES_DB: ${DW_PG_DB:-datawarehouse}
+    ports: ["5434:5432"]
+    volumes: ["dw_db_data:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DW_PG_USER:-dw_user} -d ${DW_PG_DB:-datawarehouse}"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+
+volumes:
+  airflow_db_data:
+  source_db_data:
+  dw_db_data:
